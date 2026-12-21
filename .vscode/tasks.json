@@ -38,6 +38,23 @@
             "problemMatcher": [
                 "$gcc"
             ]
+        },
+        {
+            "label": "build and run pipeline",
+            "type": "shell",
+            "command": "g++ -std=c++20 -O2 -Wall -Wextra -pthread -Iinclude bench/pipeline.cpp -o pipeline && pipeline.exe",
+            "options": {
+                "shell": {
+                    "executable": "cmd.exe",
+                    "args": [
+                        "/d",
+                        "/c"
+                    ]
+                }
+            },
+            "problemMatcher": [
+                "$gcc"
+            ]
         }
     ]
 }
