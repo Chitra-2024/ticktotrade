@@ -3,9 +3,11 @@
 #include <cstdint>
 #include <iostream>
 #include <random>
+#include <type_traits>
 #include <vector>
 #include "flat_order_book.hpp"
 #include "order_book.hpp"
+#include "pool_order_book.hpp"
 
 struct Op {
     bool     is_cancel;
@@ -27,28 +29,45 @@ static int64_t percentile(const std::vector<int64_t>& sorted, double p) {
 template <typename Book>
 Result run(const char* name, Book& book, const std::vector<Op>& ops, size_t warmup) {
     using clock = std::chrono::steady_clock;
+    constexpr bool kIsPool = std::is_same_v<Book, PoolOrderBook>;
+
     std::vector<int64_t> lat;
     lat.reserve(ops.size() - warmup);
     Result r{0, 0, 1469598103934665603ULL};
 
+    std::vector<Trade> buf(4096);   // fixed trade buffer for the pool book (an order makes <= qty trades)
+    size_t buf_n = 0;
+
     auto wall0 = clock::now();
     for (size_t i = 0; i < ops.size(); ++i) {
         const Op& op = ops[i];
-        std::vector<Trade> trades;
+        std::vector<Trade> vec;     // only used by the two older books
 
         auto t0 = clock::now();
-        if (op.is_cancel) {
-            book.cancel(op.cancel_id);
+        if constexpr (kIsPool) {
+            buf_n = 0;
+            if (op.is_cancel) {
+                book.cancel(op.cancel_id);
+            } else {
+                book.submit(op.order, [&](const Trade& t) { buf[buf_n++] = t; });
+            }
         } else {
-            trades = book.submit(op.order);
+            if (op.is_cancel) {
+                book.cancel(op.cancel_id);
+            } else {
+                vec = book.submit(op.order);
+            }
         }
         auto t1 = clock::now();
 
         if (i >= warmup) {
             lat.push_back(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
         }
-        r.trades += trades.size();
-        for (const Trade& t : trades) {
+        const Trade* tp = kIsPool ? buf.data() : vec.data();
+        const size_t tn = kIsPool ? buf_n : vec.size();
+        r.trades += tn;
+        for (size_t k = 0; k < tn; ++k) {
+            const Trade& t = tp[k];
             r.qty += t.qty;
             r.checksum = (r.checksum ^ (t.maker_id * 1000003ULL +
                                         static_cast<uint64_t>(t.price) * 31ULL +
@@ -70,9 +89,13 @@ Result run(const char* name, Book& book, const std::vector<Op>& ops, size_t warm
     return r;
 }
 
-int main() {
-    const size_t N      = 1'000'000;
-    const size_t WARMUP = 100'000;
+static bool same(const Result& a, const Result& b) {
+    return a.trades == b.trades && a.qty == b.qty && a.checksum == b.checksum;
+}
+
+int main(int argc, char** argv) {
+    const size_t N      = (argc > 1) ? static_cast<size_t>(std::stoull(argv[1])) : 1'000'000;
+    const size_t WARMUP = N / 10;
 
     // Generate all fake events BEFORE timing starts (fixed seed = same data every run)
     std::mt19937_64 rng(12345);
@@ -98,13 +121,16 @@ int main() {
     }
 
     OrderBook map_book;
-    Result a = run("std::map book (baseline)", map_book, ops, WARMUP);
+    Result a = run("step 0: std::map book (baseline)", map_book, ops, WARMUP);
 
     FlatOrderBook flat_book(9900, 10100);
-    Result b = run("flat array book (step 1)", flat_book, ops, WARMUP);
+    Result b = run("step 1: flat array book", flat_book, ops, WARMUP);
 
-    bool same = (a.trades == b.trades) && (a.qty == b.qty) && (a.checksum == b.checksum);
-    std::cout << (same ? "CORRECTNESS: OK (identical trades)\n"
-                       : "CORRECTNESS: MISMATCH - the flat book has a bug\n");
-    return same ? 0 : 1;
+    PoolOrderBook pool_book(9900, 10100, N, N);
+    Result c = run("step 2: pool book (no allocation)", pool_book, ops, WARMUP);
+
+    bool ok = same(a, b) && same(a, c);
+    std::cout << (ok ? "CORRECTNESS: OK (all three books produced identical trades)\n"
+                     : "CORRECTNESS: MISMATCH - one of the books has a bug\n");
+    return ok ? 0 : 1;
 }
