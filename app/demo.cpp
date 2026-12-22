@@ -343,7 +343,10 @@ void trader_thread(const Config& cfg, sock_t md_recv) {
         ++received;
         if (m.seq != expected_seq) {                              // sequence check: did we miss something?
             if (m.seq > expected_seq) {
-                ++gaps;
+                if (++gaps == 1) {                                // first gap: our book can no longer be trusted
+                    risk.trip_kill_switch();
+                    std::printf("[t=%.2fs] KILL SWITCH tripped: feed gap detected, the order book can no longer be trusted\n", elapsed_s());
+                }
                 lost += m.seq - expected_seq;
                 if (gaps <= 5) {
                     std::printf("[t=%.2fs] FEED GAP: expected seq %llu, got %llu (%llu message(s) lost)\n",
