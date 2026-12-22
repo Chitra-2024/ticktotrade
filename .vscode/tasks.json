@@ -55,6 +55,23 @@
             "problemMatcher": [
                 "$gcc"
             ]
+        },
+        {
+            "label": "build and run demo",
+            "type": "shell",
+            "command": "g++ -std=c++20 -O2 -Wall -Wextra -pthread -Iinclude app/demo.cpp -o demo -lws2_32 && demo.exe",
+            "options": {
+                "shell": {
+                    "executable": "cmd.exe",
+                    "args": [
+                        "/d",
+                        "/c"
+                    ]
+                }
+            },
+            "problemMatcher": [
+                "$gcc"
+            ]
         }
     ]
 }

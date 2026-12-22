@@ -27,5 +27,11 @@ target_link_libraries(bench_books engine)
 add_executable(pipeline bench/pipeline.cpp)
 target_link_libraries(pipeline engine Threads::Threads)
 
+add_executable(demo app/demo.cpp)
+target_link_libraries(demo engine Threads::Threads)
+if(WIN32)
+  target_link_libraries(demo ws2_32)   # Windows socket library
+endif()
+
 enable_testing()
 add_test(NAME order_book COMMAND test_order_book)
